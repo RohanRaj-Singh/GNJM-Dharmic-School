@@ -130,7 +130,8 @@ class AttendanceController extends Controller
         }
 
         // Check if today is included in the filter
-        $includeToday = $request->query('include_today', false);
+        // Use explicit check — PHP's (bool) casts string "false" to true
+        $includeToday = in_array($request->query('include_today'), ['1', 'true', true], true);
 
         // Get available classes and sections for filters
         $classes = SchoolClass::select('id', 'name', 'type')->orderBy('name')->get();
