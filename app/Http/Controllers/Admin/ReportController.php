@@ -181,75 +181,14 @@ class ReportController extends Controller
         }
 
         /* -------------------------------------------------
-           SUMMARY (KPIs)
-        ------------------------------------------------- */
-        $summaryRaw = (clone $baseQuery)
-            ->selectRaw('
-                COUNT(DISTINCT students.id) as total_students,
-                COUNT(DISTINCT CASE WHEN payments.id IS NOT NULL THEN students.id END) as paid_students,
-                COUNT(DISTINCT CASE WHEN payments.id IS NULL THEN students.id END) as unpaid_students,
-                SUM(fees.amount) as total_fees,
-                SUM(CASE WHEN payments.id IS NOT NULL THEN fees.amount ELSE 0 END) as total_collected
-            ')
-            ->first();
-
-        $summary = [
-            'total_students'        => (int) $summaryRaw->total_students,
-            'paid_students'         => (int) $summaryRaw->paid_students,
-            'unpaid_students'       => (int) $summaryRaw->unpaid_students,
-            'total_fees'            => (int) $summaryRaw->total_fees,
-            'total_collected'       => (int) $summaryRaw->total_collected,
-            'total_pending'         => (int) ($summaryRaw->total_fees - $summaryRaw->total_collected),
-            'collection_percentage' => $summaryRaw->total_fees > 0
-                ? round(($summaryRaw->total_collected / $summaryRaw->total_fees) * 100, 2)
-                : 0,
-        ];
-
-        /* -------------------------------------------------
-           BREAKDOWN — BY CLASS
-        ------------------------------------------------- */
-        $byClass = (clone $baseQuery)
-            ->selectRaw('
-                classes.name as class_name,
-                SUM(fees.amount) as total,
-                SUM(CASE WHEN payments.id IS NOT NULL THEN fees.amount ELSE 0 END) as collected
-            ')
-            ->groupBy('classes.id', 'classes.name')
-            ->orderBy('classes.name')
-            ->get()
-            ->map(fn($row) => [
-                'class'      => $row->class_name,
-                'total'      => (int) $row->total,
-                'collected'  => (int) $row->collected,
-                'pending'    => (int) ($row->total - $row->collected),
-                'percentage' => $row->total > 0
-                    ? round(($row->collected / $row->total) * 100, 2)
-                    : 0,
-            ]);
-
-        $paidStudents = (clone $baseQuery)
-            ->whereNotNull('payments.id')
-            ->select(
-                'students.name as student_name',
-                'fees.title as fee_title',
-                'fees.amount'
-            )
-            ->get();
-
-        $unpaidStudents = (clone $baseQuery)
-            ->whereNull('payments.id')
-            ->select(
-                'students.name as student_name',
-                'fees.title as fee_title',
-                'fees.amount'
-            )
-            ->get();
-
-        /* -------------------------------------------------
-           TABLE DATA (DETAILED ROWS)
+           TABLE DATA + AGGREGATES (single scan)
+           The summary, per-class breakdown and paid/unpaid lists are all
+           derived from this one result set. Previously the same joins ran
+           five times (summary, by class, paid, unpaid, rows).
         ------------------------------------------------- */
         $rows = (clone $baseQuery)
             ->select(
+                'students.id as student_id',
                 'students.name as student_name',
                 'students.father_name as father_name',
                 'classes.name as class_name',
@@ -267,6 +206,57 @@ class ReportController extends Controller
                 $row->is_paid = (bool) $row->is_paid;
                 return $row;
             });
+
+        $paidRows = $rows->where('is_paid', true);
+        $unpaidRows = $rows->where('is_paid', false);
+        $totalFees = (int) $rows->sum('amount');
+        $totalCollected = (int) $paidRows->sum('amount');
+
+        $summary = [
+            'total_students'        => $rows->pluck('student_id')->unique()->count(),
+            'paid_students'         => $paidRows->pluck('student_id')->unique()->count(),
+            'unpaid_students'       => $unpaidRows->pluck('student_id')->unique()->count(),
+            'total_fees'            => $totalFees,
+            'total_collected'       => $totalCollected,
+            'total_pending'         => $totalFees - $totalCollected,
+            'collection_percentage' => $totalFees > 0
+                ? round(($totalCollected / $totalFees) * 100, 2)
+                : 0,
+        ];
+
+        $byClass = $rows
+            ->groupBy('class_name')
+            ->map(function ($classRows, $className) {
+                $total = (int) $classRows->sum('amount');
+                $collected = (int) $classRows->where('is_paid', true)->sum('amount');
+                return [
+                    'class'      => $className,
+                    'total'      => $total,
+                    'collected'  => $collected,
+                    'pending'    => $total - $collected,
+                    'percentage' => $total > 0
+                        ? round(($collected / $total) * 100, 2)
+                        : 0,
+                ];
+            })
+            ->sortBy('class')
+            ->values();
+
+        $paidStudents = $paidRows
+            ->map(fn ($row) => [
+                'student_name' => $row->student_name,
+                'fee_title'    => $row->fee_title,
+                'amount'       => $row->amount,
+            ])
+            ->values();
+
+        $unpaidStudents = $unpaidRows
+            ->map(fn ($row) => [
+                'student_name' => $row->student_name,
+                'fee_title'    => $row->fee_title,
+                'amount'       => $row->amount,
+            ])
+            ->values();
 
         return [
             'meta' => [

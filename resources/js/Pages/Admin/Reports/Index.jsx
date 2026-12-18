@@ -71,6 +71,24 @@ const PRESETS = [
 ];
 
 /* ===============================
+   MONTH RANGE HELPERS
+================================ */
+function shortMonth(month) {
+    if (!month) return "";
+    const [year, m] = String(month).split("-");
+    const date = new Date(Number(year), Number(m) - 1);
+    if (Number.isNaN(date.getTime())) return String(month);
+    return date.toLocaleString("en-US", { month: "short", year: "numeric" });
+}
+
+function monthRangeLabel(months = []) {
+    const sorted = [...new Set(months.filter(Boolean))].sort();
+    if (sorted.length === 0) return "Custom fees";
+    if (sorted.length === 1) return shortMonth(sorted[0]);
+    return `${shortMonth(sorted[0])} – ${shortMonth(sorted[sorted.length - 1])}`;
+}
+
+/* ===============================
    MAIN COMPONENT
 ================================ */
 export default function ReportsIndex() {
@@ -362,8 +380,41 @@ export default function ReportsIndex() {
         [columns],
     );
 
+    // One record per student instead of one per unpaid fee. A student with
+    // nine pending months used to appear nine times in the Unpaid panel.
+    const unpaidByStudent = useMemo(() => {
+        const byStudent = new Map();
+
+        for (const row of rows) {
+            if (row.is_paid) continue;
+
+            const key =
+                row.student_id ??
+                `${row.student_name}|${row.father_name}|${row.class_name}|${row.section_name}`;
+
+            if (!byStudent.has(key)) {
+                byStudent.set(key, {
+                    key,
+                    student_name: row.student_name,
+                    father_name: row.father_name,
+                    months: [],
+                    count: 0,
+                    amount: 0,
+                });
+            }
+
+            const group = byStudent.get(key);
+            group.count += 1;
+            group.amount += Number(row.amount) || 0;
+            if (row.month) group.months.push(row.month);
+        }
+
+        return [...byStudent.values()].sort((a, b) =>
+            String(a.student_name).localeCompare(String(b.student_name))
+        );
+    }, [rows]);
+
     const paidCount = rows.filter((r) => r.is_paid).length;
-    const unpaidCount = rows.filter((r) => !r.is_paid).length;
 
     /* ===============================
        RENDER
@@ -596,17 +647,19 @@ export default function ReportsIndex() {
                     <div className="bg-white border rounded">
                         <div className="px-4 py-3 border-b flex justify-between">
                             <span className="font-semibold text-red-600">Unpaid</span>
-                            <span className="bg-red-600 text-white px-2 rounded">{unpaidCount}</span>
+                            <span className="bg-red-600 text-white px-2 rounded">{unpaidByStudent.length} students</span>
                         </div>
                         <ul className="divide-y text-sm max-h-96 overflow-y-auto">
-                            {rows.filter((r) => !r.is_paid).map((r, i) => (
-                                <li key={i} className="px-4 py-3 flex justify-between">
+                            {unpaidByStudent.map((group) => (
+                                <li key={group.key} className="px-4 py-3 flex justify-between gap-3">
                                     <div>
-                                        <div className="font-medium">{r.student_name}</div>
-                                        {r.father_name && <div className="text-xs text-gray-500">Father: {r.father_name}</div>}
-                                        <div className="text-xs text-gray-500">{r.fee_title}</div>
+                                        <div className="font-medium">{group.student_name}</div>
+                                        {group.father_name && <div className="text-xs text-gray-500">Father: {group.father_name}</div>}
+                                        <div className="text-xs text-gray-500">
+                                            {monthRangeLabel(group.months)} · {group.count} fee{group.count === 1 ? "" : "s"} pending
+                                        </div>
                                     </div>
-                                    <div className="text-red-600 font-medium">{formatPKR(r.amount)}</div>
+                                    <div className="text-red-600 font-medium whitespace-nowrap">{formatPKR(group.amount)}</div>
                                 </li>
                             ))}
                         </ul>
@@ -618,6 +671,7 @@ export default function ReportsIndex() {
             <DataTable
                 data={rows}
                 columns={tableColumns}
+                pagination={{ pageSize: 25 }}
                 emptyMessage="No data"
                 emptyClassName="p-6 text-center text-gray-500"
                 containerClassName="bg-white border rounded overflow-x-auto"

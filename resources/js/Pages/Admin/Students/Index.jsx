@@ -447,6 +447,7 @@ export default function Index() {
               <DataTable
                 data={sortedStudents}
                 columns={columns}
+                pagination={{ pageSize: 25 }}
                 externalSort={{
                   key: sortConfig.key,
                   dir: sortConfig.dir,

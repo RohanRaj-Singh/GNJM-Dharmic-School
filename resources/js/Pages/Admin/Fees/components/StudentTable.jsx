@@ -124,6 +124,7 @@ export default function StudentTable({ data, onOpen, loading = false }) {
       data={data}
       columns={columns}
       loading={loading}
+      pagination={{ pageSize: 25 }}
       emptyMessage="No fees match the current filters."
       containerClassName="bg-white border rounded-lg overflow-x-auto"
       tableClassName="min-w-[760px] text-sm"

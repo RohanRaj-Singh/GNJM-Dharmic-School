@@ -78,7 +78,7 @@ export default function FeesIndex() {
           ...(key === "class_id" ? { section_id: "" } : {}),
         },
         {
-          preserveState: options.preserveState ?? false,
+          preserveState: options.preserveState ?? true,
           replace: true,
         }
       );
@@ -92,7 +92,7 @@ export default function FeesIndex() {
         route("admin.fees.index"),
         { ...filters, ...nextFilters },
         {
-          preserveState: options.preserveState ?? false,
+          preserveState: options.preserveState ?? true,
           replace: true,
         }
       );
@@ -108,6 +108,14 @@ export default function FeesIndex() {
     },
     [applyFilter, filters?.search]
   );
+
+  // Debounce the search round-trip. It used to fire a full Inertia visit on
+  // every keystroke, and each visit re-runs the whole fees query.
+  useEffect(() => {
+    if ((filters?.search ?? "") === searchInput) return;
+    const timer = setTimeout(() => applySearchLive(searchInput), 400);
+    return () => clearTimeout(timer);
+  }, [searchInput, applySearchLive, filters?.search]);
 
   const resetFilters = () => {
     setSearchInput("");
@@ -250,11 +258,7 @@ export default function FeesIndex() {
           <input
             type="search"
             value={searchInput}
-            onChange={(e) => {
-              const value = e.target.value;
-              setSearchInput(value);
-              applySearchLive(value);
-            }}
+            onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Search by student or father name"
             aria-label="Search students"
             className="w-full rounded-xl border border-gray-200 bg-white py-3 pl-10 pr-3 text-sm placeholder-gray-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"

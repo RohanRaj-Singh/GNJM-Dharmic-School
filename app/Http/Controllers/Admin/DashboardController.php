@@ -56,18 +56,7 @@ class DashboardController extends Controller
             ->sum('fees.amount');
         $pendingFees = $totalFees - $collectedFees;
 
-        $attendanceCounts = DB::table('attendance')
-            ->where(function ($q) use ($years) {
-                $first = true;
-                foreach ($years as $y) {
-                    if ($first) {
-                        $q->whereYear('date', $y);
-                        $first = false;
-                    } else {
-                        $q->orWhereYear('date', $y);
-                    }
-                }
-            })
+        $attendanceCounts = $this->applyYearRanges(DB::table('attendance'), 'date', $years)
             ->selectRaw('LOWER(TRIM(status)) as normalized_status, COUNT(*) as total')
             ->groupBy('normalized_status')
             ->get()
@@ -319,20 +308,13 @@ class DashboardController extends Controller
 
         $column = $scope === 'section' ? 'student_sections.section_id' : 'student_sections.class_id';
 
-        $rows = DB::table('attendance')
-            ->join('student_sections', 'student_sections.id', '=', 'attendance.student_section_id')
-            ->whereIn($column, $ids)
-            ->where(function ($q) use ($years) {
-                $first = true;
-                foreach ($years as $y) {
-                    if ($first) {
-                        $q->whereYear('attendance.date', $y);
-                        $first = false;
-                    } else {
-                        $q->orWhereYear('attendance.date', $y);
-                    }
-                }
-            })
+        $rows = $this->applyYearRanges(
+            DB::table('attendance')
+                ->join('student_sections', 'student_sections.id', '=', 'attendance.student_section_id')
+                ->whereIn($column, $ids),
+            'attendance.date',
+            $years
+        )
             ->select(
                 DB::raw($column . ' as scope_id'),
                 DB::raw("SUM(CASE WHEN LOWER(attendance.status) = 'present' THEN 1 ELSE 0 END) as present"),
@@ -371,6 +353,22 @@ class DashboardController extends Controller
         })->all();
     }
 
+    /**
+     * Year filter as index-friendly date ranges. `whereYear(column, y)` wraps
+     * the column in a function, which forces MySQL to scan the whole table.
+     */
+    private function applyYearRanges($query, string $column, array $years)
+    {
+        return $query->where(function ($q) use ($column, $years) {
+            foreach ($years as $year) {
+                $q->orWhereBetween($column, [
+                    "{$year}-01-01",
+                    "{$year}-12-31 23:59:59",
+                ]);
+            }
+        });
+    }
+
     private function applyFeeYearFilter($query, array $years): void
     {
         $query->where(function ($q) use ($years) {
@@ -383,7 +381,7 @@ class DashboardController extends Controller
                     // Custom fees - check created_at year
                     $qq->orWhere(function ($qq2) use ($year) {
                         $qq2->where('fees.type', 'custom')
-                            ->whereYear('fees.created_at', $year);
+                            ->whereBetween('fees.created_at', ["{$year}-01-01 00:00:00", "{$year}-12-31 23:59:59"]);
                     });
                 };
 
@@ -407,22 +405,15 @@ class DashboardController extends Controller
 
     private function topAbsentees(array $years): array
     {
-        $rows = DB::table('attendance')
-            ->join('student_sections', 'student_sections.id', '=', 'attendance.student_section_id')
-            ->join('students', 'students.id', '=', 'student_sections.student_id')
-            ->join('classes', 'classes.id', '=', 'student_sections.class_id')
-            ->leftJoin('sections', 'sections.id', '=', 'student_sections.section_id')
-            ->where(function ($q) use ($years) {
-                $first = true;
-                foreach ($years as $y) {
-                    if ($first) {
-                        $q->whereYear('attendance.date', $y);
-                        $first = false;
-                    } else {
-                        $q->orWhereYear('attendance.date', $y);
-                    }
-                }
-            })
+        $rows = $this->applyYearRanges(
+            DB::table('attendance')
+                ->join('student_sections', 'student_sections.id', '=', 'attendance.student_section_id')
+                ->join('students', 'students.id', '=', 'student_sections.student_id')
+                ->join('classes', 'classes.id', '=', 'student_sections.class_id')
+                ->leftJoin('sections', 'sections.id', '=', 'student_sections.section_id'),
+            'attendance.date',
+            $years
+        )
             ->whereRaw("LOWER(TRIM(attendance.status)) = 'absent'")
             ->select(
                 'student_sections.id as enrollment_id',

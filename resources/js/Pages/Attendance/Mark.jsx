@@ -8,7 +8,6 @@ import { division as resolveDivision } from "@/utils/divisionType";
 
 export default function Mark({
   section,
-  hasAttendanceToday,
   existingAttendance = [],
 }) {
   const parseLessonLearned = (value) => {
@@ -82,21 +81,48 @@ export default function Mark({
       }))
     );
 
-  const initialRecords = hasAttendanceToday
-    ? sortRecordsByName(
-        existingAttendance
-        .map(normalizeExisting)
-        .filter((r) => r.student_id)
-      )
-    : sortRecordsByName(section.student_sections.map(normalizeFresh));
+  // The summary must always cover the whole class. Saved records only tell
+  // us the status of students who were already marked today; students
+  // enrolled later (or never marked) must still appear. Merge the current
+  // roster with today's saved records, keyed by student.
+  const buildInitialRecords = () => {
+    const savedByStudent = new Map();
+    existingAttendance
+      .map(normalizeExisting)
+      .filter((r) => r.student_id)
+      .forEach((r) => savedByStudent.set(String(r.student_id), r));
+
+    const rosterByStudent = new Map();
+    for (const ss of section.student_sections ?? []) {
+      const fresh = normalizeFresh(ss);
+      rosterByStudent.set(String(fresh.student_id), fresh);
+    }
+
+    return sortRecordsByName(
+      [...rosterByStudent.entries()].map(([studentId, fresh]) => {
+        const saved = savedByStudent.get(studentId);
+        if (!saved) return fresh;
+        // Keep the current enrollment id (lesson-notes + save target) and
+        // only carry over the saved status fields.
+        return {
+          ...fresh,
+          status: saved.status,
+          lesson_learned: saved.lesson_learned,
+          lesson_note: saved.lesson_note,
+        };
+      })
+    );
+  };
+
+  const initialRecords = buildInitialRecords();
 
   const [records, setRecords] = useState(() =>
     initialRecords
   );
   const initialSnapshotRef = useRef(serializeRecords(initialRecords));
 
-const [mode, setMode] = useState(
-    hasAttendanceToday ? "summary" : "mark"
+  const [mode, setMode] = useState(
+    existingAttendance.length > 0 ? "summary" : "mark"
   );
 
   const hasUnsavedChanges =
@@ -166,12 +192,23 @@ return (
       )}
 
       {mode === "summary" && records.length > 0 && (
-        <AttendanceSummaryPage
-          records={records}
-          divisionKey={divisionKey}
-          updateRecord={updateRecord}
-          onSave={saveAttendance}
-        />
+        <>
+          <button
+            onClick={() => {
+              setIndex(0);
+              setMode("mark");
+            }}
+            className="w-full mb-3 py-2 rounded-lg border border-gray-300 bg-white text-gray-700 text-sm"
+          >
+            Edit / continue marking ({records.length} students)
+          </button>
+          <AttendanceSummaryPage
+            records={records}
+            divisionKey={divisionKey}
+            updateRecord={updateRecord}
+            onSave={saveAttendance}
+          />
+        </>
       )}
     </SimpleLayout>
   );

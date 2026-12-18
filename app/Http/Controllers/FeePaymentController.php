@@ -29,40 +29,52 @@ class FeePaymentController extends Controller
     $collectionDate = Carbon::parse($request->collection_date, config('app.timezone'))
         ->startOfDay();
 
+    // Dedupe so a repeated id can never create two payments.
+    $feeIds = array_values(array_unique($request->fee_ids));
+
     // Collect distinct student IDs that this write will affect, so we can
     // invalidate their reports in a single pass.
     $studentIds = DB::table('fees')
-        ->whereIn('id', $request->fee_ids)
+        ->whereIn('id', $feeIds)
         ->pluck('student_id')
         ->unique()
         ->all();
 
-    foreach ($request->fee_ids as $feeId) {
+    $fees = Fee::whereIn('id', $feeIds)->get()->keyBy('id');
 
-        $fee = Fee::findOrFail($feeId);
+    // All-or-nothing: a failure (or a policy denial) halfway through the
+    // selected months used to leave a partial collection behind.
+    DB::transaction(function () use ($feeIds, $fees, $collectionDate) {
+        foreach ($feeIds as $feeId) {
 
-        // The store loop collects arbitrary fee ids, so authorize the actual
-        // instance here (a class-string authorize would strip the instance and
-        // call FeePolicy::collect with only the user).
-        $this->authorize('collect', $fee);
+            $fee = $fees->get($feeId);
+            if (!$fee) {
+                abort(404);
+            }
 
-        // Skip if already paid
-        if ($fee->payments()->whereNull('deleted_at')->exists()) {
-            continue;
+            // The store loop collects arbitrary fee ids, so authorize the actual
+            // instance here (a class-string authorize would strip the instance and
+            // call FeePolicy::collect with only the user).
+            $this->authorize('collect', $fee);
+
+            // Skip if already paid
+            if ($fee->payments()->whereNull('deleted_at')->exists()) {
+                continue;
+            }
+
+            $fee->payments()->create([
+                'amount_paid'  => $fee->amount,
+                'paid_at'      => $collectionDate,
+                'collected_by' => auth()->id(),
+                'created_by'   => auth()->id(),
+            ]);
+
+            AuditLog::record(AuditLog::ACTION_FEE_COLLECTED, $fee, [
+                'amount' => $fee->amount,
+                'paid_at' => $collectionDate->toDateString(),
+            ]);
         }
-
-        $fee->payments()->create([
-            'amount_paid'  => $fee->amount,
-            'paid_at'      => $collectionDate,
-            'collected_by' => auth()->id(),
-            'created_by'   => auth()->id(),
-        ]);
-
-        AuditLog::record(AuditLog::ACTION_FEE_COLLECTED, $fee, [
-            'amount' => $fee->amount,
-            'paid_at' => $collectionDate->toDateString(),
-        ]);
-    }
+    });
 
     foreach ($studentIds as $sid) {
         $this->reportCache->forget((int) $sid);

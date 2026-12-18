@@ -101,37 +101,40 @@ Route::get('/', function () {
         }
 
         /* ---------- Attendance ---------- */
-        $hasAttendanceToday = $section->attendance()
+        // Scope today's saved records to the section's CURRENT enrollments.
+        // Using $section->attendance() alone also returns records from
+        // historical (promoted/transferred) enrollments, which polluted the
+        // summary. The roster is always shipped to the page, so the summary
+        // can be rebuilt for every current student.
+        $existingAttendance = Attendance::whereIn(
+            'student_section_id',
+            $section->studentSections->pluck('id')
+        )
             ->whereDate('date', today())
-            ->exists();
+            ->with('studentSection.student')
+            ->get()
+            ->map(function ($attendance) {
+                return [
+                    'id' => $attendance->id,
+                    'student_section_id' => $attendance->student_section_id,
+                    'date' => $attendance->date,
+                    'status' => $attendance->status,
+                    'lesson_learned' => $attendance->lesson_learned,
+                    'student_section' => $attendance->studentSection ? [
+                        'id' => $attendance->studentSection->id,
+                        'student' => $attendance->studentSection->student ? [
+                            'id' => $attendance->studentSection->student->id,
+                            'name' => $attendance->studentSection->student->name,
+                            'father_name' => $attendance->studentSection->student->father_name,
+                        ] : null,
+                    ] : null,
+                ];
+            })
+            ->values();
 
         return Inertia::render('Attendance/Mark', [
             'section' => $section,
-            'hasAttendanceToday' => $hasAttendanceToday,
-            'existingAttendance' => $hasAttendanceToday
-                ? $section->attendance()
-                    ->with('studentSection.student')
-                    ->whereDate('date', today())
-                    ->get()
-                    ->map(function ($attendance) {
-                        // Ensure lesson_learned is explicitly included
-                        return [
-                            'id' => $attendance->id,
-                            'student_section_id' => $attendance->student_section_id,
-                            'date' => $attendance->date,
-                            'status' => $attendance->status,
-                            'lesson_learned' => $attendance->lesson_learned,
-                            'student_section' => $attendance->studentSection ? [
-                                'id' => $attendance->studentSection->id,
-                                'student' => $attendance->studentSection->student ? [
-                                    'id' => $attendance->studentSection->student->id,
-                                    'name' => $attendance->studentSection->student->name,
-                                    'father_name' => $attendance->studentSection->student->father_name,
-                                ] : null,
-                            ] : null,
-                        ];
-                    })
-                : [],
+            'existingAttendance' => $existingAttendance,
         ]);
     })->name('attendance.mark');
 

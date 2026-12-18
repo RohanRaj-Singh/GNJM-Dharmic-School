@@ -182,6 +182,7 @@ export default function CustomFees() {
       <DataTable
         data={data}
         columns={columns}
+        pagination={{ pageSize: 25 }}
         tableClassName="min-w-[900px] text-sm"
         theadClassName="bg-gray-50 border-b"
         emptyMessage="No custom fees assigned yet."

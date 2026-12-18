@@ -11,6 +11,7 @@ use App\Services\AbsenteeService;
 use App\Services\StudentReport\StudentReportCache;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 
 class AttendanceController extends Controller
@@ -37,45 +38,55 @@ class AttendanceController extends Controller
         ]);
 
         $today = Carbon::today();
-        $affectedStudentIds = [];
 
-        foreach ($validated['attendance'] as $record) {
+        // Resolve every enrollment in ONE query. The old loop ran
+        // firstOrFail() per student, so a stale enrollment halfway through
+        // left the earlier records saved (no transaction) and the day
+        // partially marked.
+        $studentIds = collect($validated['attendance'])
+            ->pluck('student_id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
 
-            // Find the student_section row
-            $studentSection = StudentSection::where('section_id', $validated['section_id'])
-                ->where('student_id', $record['student_id'])
-                ->where('status', 'active')
-                ->whereNull('transferred_at')
-                ->firstOrFail();
+        $enrollments = StudentSection::where('section_id', $validated['section_id'])
+            ->whereIn('student_id', $studentIds)
+            ->where('status', 'active')
+            ->whereNull('transferred_at')
+            ->get()
+            ->keyBy('student_id');
 
-            /**
-             * updateOrCreate is CRITICAL:
-             * - avoids duplicate key error
-             * - allows re-saving same day
-             */
-            Attendance::updateOrCreate(
-                [
-                    'student_section_id' => $studentSection->id,
-                    'date' => $today,
-                ],
-                [
-                    'status' => $record['status'],
-                    'lesson_learned' =>
-                        $record['status'] === 'present'
-                            ? ($record['lesson_learned'] ?? false)
-                            : false,
-                    'lesson_note' =>
-                        !empty($record['lesson_note'])
-                            ? $record['lesson_note']
-                            : null,
-                ]
-            );
+        // Preserve the old 404 contract for a promoted/removed student,
+        // but fail BEFORE writing anything.
+        abort_if($enrollments->count() !== count($studentIds), 404);
 
-            $affectedStudentIds[(int) $record['student_id']] = true;
-        }
+        DB::transaction(function () use ($validated, $enrollments, $today) {
+            foreach ($validated['attendance'] as $record) {
+                $studentSection = $enrollments->get((int) $record['student_id']);
 
-        foreach (array_keys($affectedStudentIds) as $sid) {
-            $this->reportCache->forget($sid);
+                Attendance::updateOrCreate(
+                    [
+                        'student_section_id' => $studentSection->id,
+                        'date' => $today,
+                    ],
+                    [
+                        'status' => $record['status'],
+                        'lesson_learned' =>
+                            $record['status'] === 'present'
+                                ? ($record['lesson_learned'] ?? false)
+                                : false,
+                        'lesson_note' =>
+                            !empty($record['lesson_note'])
+                                ? $record['lesson_note']
+                                : null,
+                    ]
+                );
+            }
+        });
+
+        foreach ($enrollments->pluck('student_id') as $sid) {
+            $this->reportCache->forget((int) $sid);
         }
 
         AuditLog::record(AuditLog::ACTION_ATTENDANCE_MARKED, null, [
@@ -133,6 +144,14 @@ class AttendanceController extends Controller
         // Use explicit check — PHP's (bool) casts string "false" to true
         $includeToday = in_array($request->query('include_today'), ['1', 'true', true], true);
 
+        // Window of attendance rows the page can actually use. Loading the
+        // full history per enrollment (the old behaviour) grew with every
+        // marked day and was filtered down in PHP anyway. Today is always
+        // included because the "absent today" panel is independent of the
+        // date filter.
+        $rangeStart = $today->lt($startDate) ? $today : $startDate;
+        $rangeEnd = $today->gt($endDate) ? $today : $endDate;
+
         // Get available classes and sections for filters
         $classes = SchoolClass::select('id', 'name', 'type')->orderBy('name')->get();
         $sections = Section::with('schoolClass')
@@ -144,7 +163,9 @@ class AttendanceController extends Controller
             'student',
             'section',
             'schoolClass',
-            'attendance' => fn ($q) => $q->orderByDesc('date'),
+            'attendance' => fn ($q) => $q
+                ->whereBetween('date', [$rangeStart->toDateString(), $rangeEnd->toDateString()])
+                ->orderByDesc('date'),
         ])
             ->where('status', 'active')
             ->whereNull('transferred_at')

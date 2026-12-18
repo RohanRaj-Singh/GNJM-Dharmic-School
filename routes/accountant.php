@@ -113,11 +113,13 @@ Route::get('/', function () {
             ->map(fn ($key) => ['key' => $key, 'title' => ucfirst($key)])
             ->all();
 
-        $students = Student::with([
-            'enrollments' => fn ($q) => $q,
-            'enrollments.schoolClass',
-            'enrollments.section',
-        ])
+        $students = Student::query()
+            ->select('id', 'name', 'father_name')
+            ->with([
+                'enrollments:id,student_id,class_id,section_id,student_type',
+                'enrollments.schoolClass:id,name,type,division',
+                'enrollments.section:id,name',
+            ])
             ->where('status', 'active')
             ->orderBy('name')
             ->get()
