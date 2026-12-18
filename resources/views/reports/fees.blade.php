@@ -5,6 +5,10 @@
     <title>Fees Report</title>
 
     <style>
+        @page {
+            margin: 20px;
+        }
+
         body {
             font-family: DejaVu Sans, sans-serif;
             font-size: 11px;
@@ -83,6 +87,24 @@
             font-size: 11px;
         }
 
+        /* Repeat the header on every PDF page. */
+        table.data-table thead {
+            display: table-header-group;
+        }
+
+        table.data-table tr {
+            page-break-inside: avoid;
+        }
+
+        .note {
+            margin: 0 0 10px;
+            padding: 6px 8px;
+            border: 1px solid #f0c36d;
+            background: #fff8e5;
+            color: #7a5a00;
+            font-size: 10px;
+        }
+
         .student-name {
             font-weight: bold;
         }
@@ -132,7 +154,9 @@
             <p><strong>Fees Report</strong></p>
         </td>
         <td class="logo-cell">
-            <img src="{{ public_path('../resources/images/logo.png') }}" class="logo">
+            @if (file_exists(resource_path('images/logo.png')))
+                <img src="{{ resource_path('images/logo.png') }}" class="logo" alt="">
+            @endif
         </td>
     </tr>
 </table>
@@ -195,6 +219,13 @@
 {{-- ================= DETAILED TABLE ================= --}}
 <h4>Detailed Fee Records</h4>
 
+@if(!empty($rows_truncated))
+    <p class="note">
+        Showing {{ number_format($rows_shown) }} of {{ number_format($rows_total) }} fee records.
+        Use the CSV export for the complete list.
+    </p>
+@endif
+
 <table class="data-table">
     <thead>
         <tr>
@@ -225,11 +256,17 @@
                 <td>{{ $row->fee_title }}</td>
 
                 <td>
-                    @if($row->fee_type === 'monthly' && $row->month)
-                        {{ \Carbon\Carbon::parse($row->month . '-01')->format('F Y') }}
-                    @else
-                        —
-                    @endif
+                    @php
+                        $monthLabel = '—';
+                        if ($row->fee_type === 'monthly' && $row->month) {
+                            try {
+                                $monthLabel = \Carbon\Carbon::parse($row->month . '-01')->format('F Y');
+                            } catch (\Throwable $e) {
+                                $monthLabel = $row->month;
+                            }
+                        }
+                    @endphp
+                    {{ $monthLabel }}
                 </td>
 
                 <td class="amount">

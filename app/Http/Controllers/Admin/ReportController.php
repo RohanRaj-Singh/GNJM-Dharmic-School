@@ -329,15 +329,24 @@ class ReportController extends Controller
            CSV ROWS (FORMATTED)
         ------------------------------------ */
             foreach ($rows as $row) {
+                $monthLabel = '';
+                if ($row->month) {
+                    try {
+                        $monthLabel = \Carbon\Carbon::createFromFormat('Y-m', $row->month)
+                            ->format('F Y');
+                    } catch (\Throwable $e) {
+                        // Legacy/odd month values must not break the export.
+                        $monthLabel = $row->month;
+                    }
+                }
+
                 fputcsv($handle, [
                     $row->student_name,
                     $row->father_name,
                     $row->class_name,
                     $row->section_name,
                     $row->fee_title,
-                    $row->month
-                        ? \Carbon\Carbon::createFromFormat('Y-m', $row->month)->format('F Y')
-                        : '',
+                    $monthLabel,
                     $row->amount,
                     $row->is_paid ? 'Paid' : 'Unpaid',
                 ]);
@@ -349,6 +358,15 @@ class ReportController extends Controller
             'Content-Disposition' => 'attachment; filename=fees-report.csv',
         ]);
     }
+
+    /**
+     * Detailed rows rendered into the PDF. DomPDF keeps the whole document
+     * in memory, and whole-school fee reports have repeatedly exhausted the
+     * 128 MB PHP limit (see storage/logs/laravel.log). The summary and
+     * class breakdown stay complete; the detailed table is capped and the
+     * template tells the user to use CSV for the full list.
+     */
+    private const PDF_DETAIL_ROW_LIMIT = 1500;
 
     public function exportPdf(Request $request)
     {
@@ -372,6 +390,12 @@ class ReportController extends Controller
             ]);
         }
 
+        // Scoped headroom for this request only. A shared host may refuse
+        // the bump (ini_set disabled), in which case the row cap is the
+        // safety net.
+        @ini_set('memory_limit', '512M');
+        @set_time_limit(120);
+
         /* -------------------------------
        BUILD REPORT
     -------------------------------- */
@@ -391,14 +415,29 @@ class ReportController extends Controller
             'attendance' => 'reports.attendance',
         };
 
-        if (isset($report['tables']['rows'])) {
-            $report['rows'] = $report['tables']['rows'];
+        $rows = $report['tables']['rows'] ?? collect();
+        $rowsTotal = $rows->count();
+        $rowsTruncated = $rowsTotal > self::PDF_DETAIL_ROW_LIMIT;
+        $rowsForPdf = $rowsTruncated
+            ? $rows->take(self::PDF_DETAIL_ROW_LIMIT)
+            : $rows;
+
+        $pdfData = $report;
+        $pdfData['rows'] = $rowsForPdf;
+        $pdfData['rows_total'] = $rowsTotal;
+        $pdfData['rows_shown'] = $rowsForPdf->count();
+        $pdfData['rows_truncated'] = $rowsTruncated;
+
+        if (isset($pdfData['tables'])) {
+            $pdfData['tables']['rows'] = $rowsForPdf;
+            // Derived duplicates of the rows; neither PDF view reads them.
+            unset($pdfData['tables']['paid_students'], $pdfData['tables']['unpaid_students']);
         }
 
-        $pdf = Pdf::loadView($view, $report)
+        $pdf = Pdf::loadView($view, $pdfData)
             ->setPaper('a4', 'portrait');
 
-        return $pdf->stream("{$request->report}-report.pdf");
+        return $pdf->download("{$request->report}-report.pdf");
     }
 
 
