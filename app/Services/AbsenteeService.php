@@ -186,6 +186,8 @@ class AbsenteeService
                 'name'             => $enrollment->student->name,
                 'father_name'      => $enrollment->student->father_name,
                 'section'          => $enrollment->schoolClass->name . ' - ' . $enrollment->section->name,
+                'class_name'       => $enrollment->schoolClass->name,
+                'section_name'     => $enrollment->section->name,
                 'date'             => $lastDayRecord?->date,
                 'category'         => $category,
                 'streak_days'      => $daysCount,

@@ -1,5 +1,8 @@
+import { useEffect, useRef } from "react";
+import { SlidersHorizontal, X } from "lucide-react";
+
 import { FilterField, FilterSelect } from "@/Components/FilterBar";
-import { formatDateInputValue } from "./utils";
+import { formatDateInputValue, formatRangeLabel } from "./utils";
 
 function DatePresets({ onDatePreset }) {
   const presets = [
@@ -44,7 +47,7 @@ function DatePresets({ onDatePreset }) {
             key={preset.label}
             type="button"
             onClick={() => onDatePreset(range.start, range.end)}
-            className="text-xs px-3 py-1.5 rounded-full border border-gray-300 text-gray-600 hover:bg-gray-100 hover:border-gray-400 transition-colors"
+            className="text-xs px-3 py-1.5 rounded-full border border-gray-300 text-gray-600 hover:bg-gray-100 hover:border-gray-400 transition-colors min-h-[44px]"
           >
             {preset.label}
           </button>
@@ -58,7 +61,7 @@ function ActiveFilterChips({ chips }) {
   if (!chips.length) return null;
 
   return (
-    <div className="flex flex-wrap gap-2 pt-2">
+    <div className="flex flex-wrap gap-2">
       {chips.map((chip, i) => (
         <span
           key={i}
@@ -68,12 +71,10 @@ function ActiveFilterChips({ chips }) {
           <button
             type="button"
             onClick={chip.onClear}
-            className="ml-0.5 hover:text-blue-900"
+            className="ml-0.5 hover:text-blue-900 min-h-[24px] min-w-[24px] inline-flex items-center justify-center"
             aria-label={`Remove ${chip.label} filter`}
           >
-            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </span>
       ))}
@@ -89,7 +90,6 @@ export default function AbsenteesFiltersPanel({
   endDate,
   classId,
   sectionId,
-  includeToday,
   classes,
   filteredSections,
   daysCount,
@@ -99,141 +99,217 @@ export default function AbsenteesFiltersPanel({
   onEndDateChange,
   onClassChange,
   onSectionChange,
-  onIncludeTodayChange,
   onDatePreset,
   onReset,
+  onApply,
 }) {
+  // Escape closes the sheet, focus stays inside it, and the page behind it
+  // does not scroll while open.
+  const sheetRef = useRef(null);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+
+    const getFocusable = () =>
+      [
+        ...(sheetRef.current?.querySelectorAll(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        ) ?? []),
+      ];
+
+    getFocusable()[0]?.focus();
+
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") {
+        onToggleOpen();
+        return;
+      }
+
+      if (event.key !== "Tab") return;
+
+      const focusable = getFocusable();
+      if (focusable.length === 0) return;
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [filterOpen, onToggleOpen]);
+
   return (
-    <div className="bg-white border rounded-lg overflow-hidden">
-      <button
-        type="button"
-        onClick={onToggleOpen}
-        className="w-full flex items-center justify-between px-4 py-3 bg-gray-50 hover:bg-gray-100 transition-colors"
-      >
-        <div className="flex items-center gap-2">
-          <svg className="w-5 h-5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
-          </svg>
-          <span className="font-medium text-gray-700">Filters</span>
-          {hasActiveFilters && (
-            <span className="text-xs bg-blue-200 text-blue-700 px-2 py-0.5 rounded-full">
+    <>
+      {/* Collapsed summary / trigger */}
+      <div className="bg-white border rounded-xl">
+        <button
+          type="button"
+          onClick={onToggleOpen}
+          className="w-full min-h-[44px] px-4 py-3 flex items-center justify-between gap-3"
+        >
+          <span className="flex items-center gap-2 text-left">
+            <SlidersHorizontal className="w-5 h-5 text-gray-500" aria-hidden="true" />
+            <span>
+              <span className="block font-medium text-gray-800">Filters</span>
+              <span className="block text-xs text-gray-600">
+                {formatRangeLabel(startDate, endDate)} · {daysCount} day
+                {daysCount !== 1 ? "s" : ""}
+              </span>
+            </span>
+          </span>
+          {hasActiveFilters ? (
+            <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">
               Active
             </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          {hasActiveFilters && filterOpen && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onReset();
-              }}
-              className="text-xs text-red-600 hover:text-red-800 px-2 py-1 rounded hover:bg-red-50 transition-colors"
-            >
-              Reset All
-            </button>
-          )}
-          <svg
-            className={`w-5 h-5 text-gray-500 transition-transform ${filterOpen ? "rotate-180" : ""}`}
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
+          ) : null}
+        </button>
+
+        {activeFilterChips.length > 0 ? (
+          <div className="px-4 pb-3 border-t pt-2">
+            <ActiveFilterChips chips={activeFilterChips} />
+          </div>
+        ) : null}
+      </div>
+
+      {/* Mobile-first bottom sheet */}
+      {filterOpen ? (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
+          <div
+            className="absolute inset-0 bg-black/40"
+            onClick={onToggleOpen}
+            aria-hidden="true"
+          />
+
+          <div
+            ref={sheetRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Attendance filters"
+            className="relative w-full sm:max-w-lg bg-white rounded-t-2xl sm:rounded-2xl max-h-[88vh] flex flex-col"
           >
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-          </svg>
-        </div>
-      </button>
-
-      {/* Always show active filter chips, even when panel is collapsed */}
-      {!filterOpen && activeFilterChips.length > 0 && (
-        <div className="px-4 py-2 border-t">
-          <ActiveFilterChips chips={activeFilterChips} />
-        </div>
-      )}
-
-      {filterOpen && (
-        <div className="p-4 space-y-4">
-          {/* Date Range */}
-          <div>
-            <p className="text-xs font-medium text-gray-500 mb-2">Date Range</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <FilterField label="From">
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => onStartDateChange(e.target.value)}
-                  className={`border rounded px-3 py-2 text-sm w-full ${dateRangeError ? "border-red-400" : ""}`}
-                />
-              </FilterField>
-
-              <FilterField label="To">
-                <input
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => onEndDateChange(e.target.value)}
-                  className={`border rounded px-3 py-2 text-sm w-full ${dateRangeError ? "border-red-400" : ""}`}
-                />
-              </FilterField>
+            <div className="flex items-center justify-between px-4 py-3 border-b">
+              <h2 className="font-semibold text-gray-800">Filters</h2>
+              <button
+                type="button"
+                onClick={onToggleOpen}
+                aria-label="Close filters"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
             </div>
-            {dateRangeError ? (
-              <p className="text-xs text-red-600 mt-1">{dateRangeError}</p>
-            ) : (
-              <p className="text-xs text-gray-400 mt-1">
-                {daysCount} day{daysCount !== 1 ? "s" : ""} selected
+
+            <div className="p-4 space-y-4 overflow-y-auto">
+              <div>
+                <p className="text-xs font-medium text-gray-500 mb-2">Date Range</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FilterField label="From">
+                    <input
+                      type="date"
+                      value={startDate}
+                      onChange={(e) => onStartDateChange(e.target.value)}
+                      className={`border rounded px-3 min-h-[44px] text-sm w-full ${
+                        dateRangeError ? "border-red-400" : ""
+                      }`}
+                    />
+                  </FilterField>
+
+                  <FilterField label="To">
+                    <input
+                      type="date"
+                      value={endDate}
+                      onChange={(e) => onEndDateChange(e.target.value)}
+                      className={`border rounded px-3 min-h-[44px] text-sm w-full ${
+                        dateRangeError ? "border-red-400" : ""
+                      }`}
+                    />
+                  </FilterField>
+                </div>
+
+                {dateRangeError ? (
+                  <p className="text-xs text-red-600 mt-1" role="alert">
+                    {dateRangeError}
+                  </p>
+                ) : (
+                  <p className="text-xs text-gray-500 mt-1">
+                    {daysCount} day{daysCount !== 1 ? "s" : ""} selected
+                  </p>
+                )}
+
+                <div className="mt-2">
+                  <DatePresets onDatePreset={onDatePreset} />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <FilterField label="Class">
+                  <FilterSelect
+                    value={classId}
+                    onChange={onClassChange}
+                    options={classes.map((cls) => ({
+                      value: cls.id,
+                      label: cls.name,
+                    }))}
+                    placeholder="All Classes"
+                    allValue=""
+                    className="border rounded px-3 min-h-[44px] text-sm w-full"
+                  />
+                </FilterField>
+
+                <FilterField label="Section">
+                  <FilterSelect
+                    value={sectionId}
+                    onChange={onSectionChange}
+                    options={filteredSections.map((section) => ({
+                      value: section.id,
+                      label: section.name,
+                    }))}
+                    placeholder="All Sections"
+                    allValue=""
+                    className="border rounded px-3 min-h-[44px] text-sm w-full"
+                  />
+                </FilterField>
+              </div>
+
+              <p className="text-xs text-gray-500">
+                Today's absentees are shown in their own tab.
               </p>
-            )}
-            <div className="mt-2">
-              <DatePresets onDatePreset={onDatePreset} />
+            </div>
+
+            <div className="sticky bottom-0 bg-white border-t p-3 flex gap-2">
+              <button
+                type="button"
+                onClick={onReset}
+                className="flex-1 min-h-[44px] rounded-lg border border-gray-300 text-gray-700 text-sm font-medium hover:bg-gray-50"
+              >
+                Reset
+              </button>
+              <button
+                type="button"
+                onClick={onApply}
+                disabled={Boolean(dateRangeError) || !startDate || !endDate}
+                className="flex-1 min-h-[44px] rounded-lg bg-blue-600 text-white text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Apply
+              </button>
             </div>
           </div>
-
-          {/* Class & Section */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <FilterField label="Class">
-              <FilterSelect
-                value={classId}
-                onChange={onClassChange}
-                options={classes.map((cls) => ({
-                  value: cls.id,
-                  label: cls.name,
-                }))}
-                placeholder="All Classes"
-                allValue=""
-                className="border rounded px-3 py-2 text-sm w-full"
-              />
-            </FilterField>
-
-            <FilterField label="Section">
-              <FilterSelect
-                value={sectionId}
-                onChange={onSectionChange}
-                options={filteredSections.map((section) => ({
-                  value: section.id,
-                  label: section.name,
-                }))}
-                placeholder="All Sections"
-                allValue=""
-                className="border rounded px-3 py-2 text-sm w-full"
-              />
-            </FilterField>
-          </div>
-
-          {/* Include Today */}
-          <label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={includeToday}
-              onChange={(e) => onIncludeTodayChange(e.target.checked)}
-              className="w-4 h-4 rounded"
-            />
-            Include today&apos;s records
-          </label>
-
-          {/* Active filter chips (when panel is open) */}
-          <ActiveFilterChips chips={activeFilterChips} />
         </div>
-      )}
-    </div>
+      ) : null}
+    </>
   );
 }

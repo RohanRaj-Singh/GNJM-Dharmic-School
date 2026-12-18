@@ -1,63 +1,139 @@
-import SearchInput from "@/Components/SearchInput";
+import { useEffect, useState } from "react";
+import { Link } from "@inertiajs/react";
+import {
+  AlertTriangle,
+  ChevronDown,
+  ExternalLink,
+} from "lucide-react";
 
-function StudentRecordItem({
-  student,
-  isExpanded,
-  onToggle,
-  getDayName,
-}) {
+import SearchInput from "@/Components/SearchInput";
+import { formatShortDate, getDayName, getSeverity } from "./utils";
+
+const PAGE_SIZE = 20;
+
+const SEVERITY_TONES = {
+  danger: "bg-red-50 text-red-700 border-red-200",
+  warning: "bg-amber-50 text-amber-700 border-amber-200",
+  muted: "bg-gray-50 text-gray-600 border-gray-200",
+};
+
+function DateGroup({ label, dates, tone }) {
+  if (dates.length === 0) return null;
+
+  const badge =
+    tone === "danger"
+      ? "bg-red-50 text-red-700"
+      : "bg-amber-50 text-amber-700";
+
   return (
-    <div className="border rounded-lg overflow-hidden">
+    <div>
+      <p className="text-xs font-semibold uppercase tracking-wide text-gray-600 mb-1.5">
+        {label} ({dates.length})
+      </p>
+      <div className="flex flex-wrap gap-1.5">
+        {dates.map((date) => (
+          <span
+            key={date}
+            className={`inline-flex items-center gap-1 text-xs px-2 py-1 rounded-full ${badge}`}
+          >
+            {formatShortDate(date)}
+            <span className="opacity-70">{getDayName(date)}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function StudentRecordItem({ student }) {
+  const [isExpanded, setIsExpanded] = useState(false);
+
+  const severity = getSeverity(student.category);
+  const tone = SEVERITY_TONES[severity.tone] ?? SEVERITY_TONES.muted;
+  const absentDates = student.allDates
+    .filter((item) => item.type === "Absent")
+    .map((item) => item.date);
+  const leaveDates = student.allDates
+    .filter((item) => item.type === "Leave")
+    .map((item) => item.date);
+
+  return (
+    <div className="border rounded-xl bg-white overflow-hidden">
       <button
         type="button"
-        onClick={onToggle}
-        className="w-full flex items-center justify-between px-4 py-3 bg-white hover:bg-gray-50"
+        onClick={() => setIsExpanded((open) => !open)}
+        aria-expanded={isExpanded}
+        className="w-full text-left p-4 min-h-[44px] hover:bg-gray-50"
       >
-        <div className="text-left">
-          <p className="text-sm font-medium text-gray-900">{student.name}</p>
-          <p className="text-xs text-gray-500">Father: {student.father_name || "-"}</p>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="font-semibold text-gray-900 truncate">{student.name}</p>
+            <p className="text-xs text-gray-600 truncate">
+              S/o {student.father_name || "—"}
+            </p>
+            <div className="flex flex-wrap gap-1.5 mt-1.5">
+              {student.class_name ? (
+                <span className="text-[11px] bg-gray-100 text-gray-700 px-2 py-0.5 rounded-full">
+                  {student.class_name}
+                </span>
+              ) : null}
+              {student.section_name ? (
+                <span className="text-[11px] bg-gray-100 text-gray-700 px-2 py-0.5 rounded-full">
+                  {student.section_name}
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          <ChevronDown
+            className={`w-5 h-5 shrink-0 text-gray-400 transition-transform ${
+              isExpanded ? "rotate-180" : ""
+            }`}
+            aria-hidden="true"
+          />
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-xs px-2 py-1 rounded-full bg-red-100 text-red-700 min-w-8 text-center">
-            {student.absentCount}
-          </span>
-          <span className="text-xs px-2 py-1 rounded-full bg-yellow-100 text-yellow-700 min-w-8 text-center">
-            {student.leaveCount}
-          </span>
-          <svg
-            className={`w-5 h-5 text-gray-400 transition-transform ${isExpanded ? "rotate-180" : ""}`}
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
+        <div className="flex flex-wrap items-center gap-2 mt-3">
+          <span
+            className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-full border ${tone}`}
           >
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-          </svg>
+            <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+            {severity.label}
+          </span>
+          <span className="text-xs text-gray-600">
+            {student.absentCount} absent · {student.leaveCount} on leave
+          </span>
         </div>
+
+        {student.latestDate ? (
+          <p className="text-xs text-gray-500 mt-1">
+            Last record: {formatShortDate(student.latestDate)}
+          </p>
+        ) : null}
       </button>
 
-      {isExpanded && (
-        <ul className="border-t bg-gray-50 divide-y">
-          {student.allDates.map((item, index) => (
-            <li
-              key={`${student.recordKey}-${item.date}-${item.type}-${index}`}
-              className="px-4 py-2 flex items-center justify-between"
-            >
-              <div>
-                <p className="text-sm text-gray-700">{item.date}</p>
-                <p className="text-xs text-gray-500">{getDayName(item.date) || "-"}</p>
-              </div>
-              <span
-                className={`text-xs px-2 py-1 rounded-full ${
-                  item.type === "Absent" ? "bg-red-100 text-red-700" : "bg-yellow-100 text-yellow-700"
-                }`}
-              >
-                {item.type}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {isExpanded ? (
+        <div className="border-t bg-gray-50 p-4 space-y-3">
+          {student.allDates.length === 0 ? (
+            <p className="text-sm text-gray-600">
+              No absent or leave records in this range.
+            </p>
+          ) : (
+            <>
+              <DateGroup label="Absent" dates={absentDates} tone="danger" />
+              <DateGroup label="Leave" dates={leaveDates} tone="warning" />
+            </>
+          )}
+
+          <Link
+            href={`/students/${student.id}`}
+            className="inline-flex items-center gap-1 text-sm font-medium text-blue-700 min-h-[44px]"
+          >
+            Open student
+            <ExternalLink className="w-4 h-4" aria-hidden="true" />
+          </Link>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -66,91 +142,68 @@ export default function AbsenteesStudentList({
   records,
   searchTerm,
   sortBy,
-  hideZeroAbsentees,
-  hideZeroLeaves,
-  expandedStudents,
   onSearchChange,
   onSortChange,
-  onHideZeroAbsenteesChange,
-  onHideZeroLeavesChange,
-  onToggleStudent,
-  getDayName,
 }) {
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+
+  // New filter/search result set -> start from the first page again.
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [records]);
+
+  const visibleRecords = records.slice(0, visibleCount);
+
   return (
-    <div className="bg-white border rounded-lg overflow-hidden">
-      <div className="px-4 py-3 bg-gray-50 border-b flex items-center justify-between">
-        <div>
-          <p className="font-medium text-gray-800">Student Attendance List</p>
-          <p className="text-xs text-gray-500">Each student shows absent and leave totals</p>
+    <div className="bg-white border rounded-xl overflow-hidden">
+      <div className="p-4 space-y-3">
+        <SearchInput
+          value={searchTerm}
+          onChange={onSearchChange}
+          placeholder="Search student, father, or section"
+          className="border rounded-lg px-3 min-h-[44px] text-sm w-full"
+        />
+
+        <div className="flex items-center justify-between gap-3">
+          <label htmlFor="absentees-sort" className="text-xs text-gray-600">
+            Sort
+          </label>
+          <select
+            id="absentees-sort"
+            value={sortBy}
+            onChange={(e) => onSortChange(e.target.value)}
+            className="border rounded-lg px-3 min-h-[44px] text-sm bg-white"
+          >
+            <option value="severity">Severity (default)</option>
+            <option value="name_asc">Name A–Z</option>
+            <option value="absent_desc">Most absences</option>
+          </select>
         </div>
-        <span className="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-full">
-          {records.length}
-        </span>
-      </div>
 
-      <div className="p-4">
-        <div className="space-y-3">
-          <div className="flex flex-col gap-3 md:flex-row">
-            <SearchInput
-              value={searchTerm}
-              onChange={onSearchChange}
-              placeholder="Search student, father, or section"
-              className="border rounded px-3 py-2 text-sm w-full"
-            />
-            <select
-              value={sortBy}
-              onChange={(e) => onSortChange(e.target.value)}
-              className="border rounded px-3 py-2 text-sm w-full md:w-56"
-            >
-              <option value="days_desc">Sort: Total Days High to Low</option>
-              <option value="days_asc">Sort: Total Days Low to High</option>
-              <option value="name_asc">Sort: Name A to Z</option>
-              <option value="name_desc">Sort: Name Z to A</option>
-              <option value="absent_desc">Sort: Most Absents</option>
-              <option value="leave_desc">Sort: Most Leaves</option>
-            </select>
-          </div>
-
-          <div className="flex flex-wrap gap-4">
-            <label className="flex items-center gap-2 text-sm text-gray-600">
-              <input
-                type="checkbox"
-                checked={hideZeroAbsentees}
-                onChange={(e) => onHideZeroAbsenteesChange(e.target.checked)}
-                className="w-4 h-4"
-              />
-              Hide 0 Absentees
-            </label>
-
-            <label className="flex items-center gap-2 text-sm text-gray-600">
-              <input
-                type="checkbox"
-                checked={hideZeroLeaves}
-                onChange={(e) => onHideZeroLeavesChange(e.target.checked)}
-                className="w-4 h-4"
-              />
-              Hide 0 Leaves
-            </label>
-          </div>
-
-          {records.length === 0 ? (
-            <p className="text-sm text-gray-500 text-center py-4">
-              No students match the current search and sort.
+        {records.length === 0 ? (
+          <div className="text-center py-6">
+            <p className="text-sm text-gray-600">No absences in this period.</p>
+            <p className="text-xs text-gray-500 mt-1">
+              Try a longer date range or clear the search.
             </p>
-          ) : (
-            <div className="space-y-2">
-              {records.map((student) => (
-                <StudentRecordItem
-                  key={student.recordKey}
-                  student={student}
-                  isExpanded={expandedStudents[student.recordKey] === true}
-                  onToggle={() => onToggleStudent(student.recordKey)}
-                  getDayName={getDayName}
-                />
-              ))}
-            </div>
-          )}
-        </div>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {visibleRecords.map((student) => (
+              <StudentRecordItem key={student.recordKey} student={student} />
+            ))}
+
+            {visibleCount < records.length ? (
+              <button
+                type="button"
+                onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
+                className="w-full min-h-[44px] rounded-lg border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              >
+                Show {Math.min(PAGE_SIZE, records.length - visibleCount)} more
+              </button>
+            ) : null}
+          </div>
+        )}
       </div>
     </div>
   );

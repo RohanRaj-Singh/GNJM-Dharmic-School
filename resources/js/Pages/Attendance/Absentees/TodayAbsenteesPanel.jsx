@@ -1,44 +1,40 @@
-export default function TodayAbsenteesPanel({
-  students,
-  isOpen,
-  onToggle,
-}) {
-  if (!students?.length) {
-    return null;
-  }
+import { CalendarX2 } from "lucide-react";
 
+export default function TodayAbsenteesPanel({ students = [] }) {
   return (
-    <div className="bg-white border-2 border-red-500 rounded-lg overflow-hidden">
-      <button
-        type="button"
-        onClick={onToggle}
-        className="w-full flex items-center justify-between px-4 py-3 bg-red-100 hover:bg-red-200 transition-colors"
-      >
+    <div className="bg-white border rounded-xl overflow-hidden">
+      <div className="flex items-center justify-between px-4 py-3 border-b bg-red-50">
         <div className="flex items-center gap-2">
-          <span className="text-red-700 font-medium">Absent Today</span>
-          <span className="text-xs bg-red-500 text-white px-2 py-0.5 rounded-full">
-            {students.length}
-          </span>
+          <CalendarX2 className="w-5 h-5 text-red-600" aria-hidden="true" />
+          <span className="font-medium text-red-800">Absent today</span>
         </div>
-        <svg
-          className={`w-5 h-5 text-red-700 transition-transform ${isOpen ? "rotate-180" : ""}`}
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
-        >
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-        </svg>
-      </button>
+        <span className="text-xs bg-red-600 text-white px-2 py-0.5 rounded-full">
+          {students.length}
+        </span>
+      </div>
 
-      {isOpen && (
+      {students.length === 0 ? (
+        <p className="px-4 py-6 text-sm text-gray-600 text-center">
+          Everyone is marked present today.
+        </p>
+      ) : (
         <ul className="divide-y">
           {students.map((student) => (
-            <li key={student.id} className="px-4 py-3 flex justify-between items-center">
-              <div>
-                <p className="text-sm font-medium text-gray-900">{student.name}</p>
-                <p className="text-xs text-gray-500">Father: {student.father_name || "-"}</p>
+            <li
+              key={`${student.id}-${student.section}`}
+              className="flex items-center justify-between gap-3 px-4 py-3"
+            >
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-gray-900 truncate">
+                  {student.name}
+                </p>
+                <p className="text-xs text-gray-600 truncate">
+                  S/o {student.father_name || "—"} · {student.section}
+                </p>
               </div>
-              <span className="text-xs bg-red-200 text-red-700 px-2 py-1 rounded">Today</span>
+              <span className="shrink-0 text-[11px] font-medium bg-red-100 text-red-700 px-2 py-1 rounded-full">
+                Today
+              </span>
             </li>
           ))}
         </ul>

@@ -1,5 +1,5 @@
 import SimpleLayout from "@/Layouts/SimpleLayout";
-import { useEffect, useMemo, useState, useCallback, useRef } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { router } from "@inertiajs/react";
 
 import AbsenteesFiltersPanel from "./Absentees/AbsenteesFiltersPanel";
@@ -8,45 +8,42 @@ import TodayAbsenteesPanel from "./Absentees/TodayAbsenteesPanel";
 import {
   buildStudentRecords,
   filterAndSortStudentRecords,
-  getDayName,
+  formatRangeLabel,
   getDaysCount,
   getDefaultDateRange,
   getFilteredSections,
+  summarizeRecords,
 } from "./Absentees/utils";
 
-// Server-round-tripped filter state (5 fields: dates, include_today, class,
-// section). Set on Apply; read back via `filters` prop on next navigation.
-const blankServerFilters = (startDate, endDate) => ({
+const blankFilters = (startDate, endDate) => ({
   start_date: startDate,
   end_date: endDate,
-  include_today: false,
   class_id: "",
   section_id: "",
 });
 
-// UI-only state (6 fields: collapsible panels + per-row sort/search prefs).
-// NOTE: Only `expandedStudents` resets on server data change.
-const blankUiState = () => ({
-  filterOpen: true, // Start open so users see filters
-  todayOpen: false,
-  expandedStudents: {},
-  searchTerm: "",
-  sortBy: "days_desc",
-  hideZeroAbsentees: false,
-  hideZeroLeaves: false,
-});
-
-function useDebouncedCallback(callback, delay) {
-  const timeoutRef = useRef(null);
-  const callbackRef = useRef(callback);
-  callbackRef.current = callback;
-
-  return useCallback(
-    (...args) => {
-      clearTimeout(timeoutRef.current);
-      timeoutRef.current = setTimeout(() => callbackRef.current(...args), delay);
-    },
-    [delay]
+function TabButton({ active, onClick, count, children }) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      className={`min-h-[44px] rounded-lg text-sm font-medium transition ${
+        active
+          ? "bg-white text-gray-900 shadow-sm"
+          : "text-gray-600 hover:text-gray-800"
+      }`}
+    >
+      {children}
+      <span
+        className={`ml-2 text-xs px-2 py-0.5 rounded-full ${
+          active ? "bg-blue-100 text-blue-700" : "bg-gray-300 text-gray-700"
+        }`}
+      >
+        {count}
+      </span>
+    </button>
   );
 }
 
@@ -62,81 +59,76 @@ export default function Absentees({
     []
   );
 
-  const isInitialMount = useRef(true);
-
-  const [serverFilters, setServerFilters] = useState(() =>
-    blankServerFilters(
-      filters.start_date || defaultStartDate,
-      filters.end_date || defaultEndDate
-    )
-  );
-  const [ui, setUi] = useState(blankUiState);
-
-  // Re-hydrate server filter state from the next-page props (when the user
-  // navigates back/forward or re-applies). UI state is preserved except
-  // expandedStudents (which is data-dependent).
-  useEffect(() => {
-    setServerFilters(
-      blankServerFilters(
-        filters.start_date || defaultStartDate,
-        filters.end_date || defaultEndDate
-      )
-    );
-    setServerFilters((current) => ({
-      ...current,
-      include_today: !!filters.include_today,
+  // Applied filters come from the URL (server props). Edits stay in a local
+  // draft until the user taps Apply, so adjusting dates/class costs one
+  // request instead of one per field.
+  const appliedFilters = useMemo(
+    () => ({
+      start_date: filters.start_date || defaultStartDate,
+      end_date: filters.end_date || defaultEndDate,
       class_id: filters.class_id || "",
       section_id: filters.section_id || "",
-    }));
-    // Only reset expandedStudents on data change, preserve everything else
-    setUi((current) => ({
-      ...current,
-      expandedStudents: {},
-    }));
-    isInitialMount.current = false;
-  }, [
-    defaultEndDate,
-    defaultStartDate,
-    filters.class_id,
-    filters.end_date,
-    filters.include_today,
-    filters.section_id,
-    filters.start_date,
-  ]);
-
-  const { startDate, endDate, includeToday, classId, sectionId } = serverFilters;
-  const {
-    filterOpen,
-    todayOpen,
-    expandedStudents,
-    searchTerm,
-    sortBy,
-    hideZeroAbsentees,
-    hideZeroLeaves,
-  } = ui;
-
-  // Single source of truth for "are any filters user-visible active?".
-  const hasActiveFilters = useMemo(
-    () =>
-      !!filters.has_custom_filter ||
-      includeToday ||
-      !!classId ||
-      !!sectionId,
-    [filters.has_custom_filter, includeToday, classId, sectionId]
+    }),
+    [
+      filters.start_date,
+      filters.end_date,
+      filters.class_id,
+      filters.section_id,
+      defaultStartDate,
+      defaultEndDate,
+    ]
   );
 
-  const daysCount = useMemo(() => getDaysCount(startDate, endDate), [startDate, endDate]);
+  const [draftFilters, setDraftFilters] = useState(appliedFilters);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [sortBy, setSortBy] = useState("severity");
+  const [tab, setTab] = useState(() =>
+    today_absentees.length > 0 ? "today" : "watchlist"
+  );
+
+  // Back/forward or a chip clear re-hydrates the draft from the URL.
+  useEffect(() => {
+    setDraftFilters(appliedFilters);
+  }, [appliedFilters]);
+
+  const {
+    start_date: startDate,
+    end_date: endDate,
+    class_id: classId,
+    section_id: sectionId,
+  } = appliedFilters;
+
+  const {
+    start_date: draftStartDate,
+    end_date: draftEndDate,
+    class_id: draftClassId,
+    section_id: draftSectionId,
+  } = draftFilters;
+
+  const draftDaysCount = getDaysCount(draftStartDate, draftEndDate);
   const dateRangeError =
-    startDate && endDate && daysCount === 0
+    draftStartDate && draftEndDate && draftDaysCount === 0
       ? "To Date must be the same as or after From Date."
       : "";
 
+  const hasActiveFilters =
+    !!classId ||
+    !!sectionId ||
+    startDate !== defaultStartDate ||
+    endDate !== defaultEndDate;
+
   const filteredSections = useMemo(
-    () => getFilteredSections(sections, classId),
-    [sections, classId]
+    () => getFilteredSections(sections, draftClassId),
+    [sections, draftClassId]
   );
 
   const studentRecords = useMemo(() => buildStudentRecords(students), [students]);
+
+  const summary = useMemo(
+    () => summarizeRecords(studentRecords),
+    [studentRecords]
+  );
 
   const visibleStudentRecords = useMemo(
     () =>
@@ -144,230 +136,164 @@ export default function Absentees({
         studentRecords,
         searchTerm,
         sortBy,
-        hideZeroAbsentees,
-        hideZeroLeaves,
+        // Default view is the watchlist; searching reaches the full roster.
+        onlyWithIncidents: searchTerm.trim() === "",
       }),
-    [hideZeroAbsentees, hideZeroLeaves, searchTerm, sortBy, studentRecords]
+    [studentRecords, searchTerm, sortBy]
   );
 
-  const setField = (field, value) =>
-    setServerFilters((current) => ({ ...current, [field]: value }));
+  const setDraftField = (field, value) =>
+    setDraftFilters((current) => ({ ...current, [field]: value }));
 
-  const setUiField = (field, value) =>
-    setUi((current) => ({ ...current, [field]: value }));
-
-  // Navigate to server with current filters. Used by both immediate and
-  // debounced paths.
-  const navigateToFilters = useCallback(
-    (overrides = {}) => {
-      if (isInitialMount.current) return;
-
-      const params = {
-        start_date: overrides.start_date ?? startDate,
-        end_date: overrides.end_date ?? endDate,
-        include_today: overrides.include_today ?? (includeToday ? "1" : "0"),
-        class_id: (overrides.class_id ?? classId) || undefined,
-        section_id: (overrides.section_id ?? sectionId) || undefined,
-      };
-
-      router.get("/attendance/absentees", params, {
-        preserveState: true,
-        preserveScroll: true,
-        replace: true,
-      });
-    },
-    [startDate, endDate, includeToday, classId, sectionId]
-  );
-
-  // Debounced version for date changes (500ms)
-  const debouncedNavigate = useDebouncedCallback(navigateToFilters, 500);
-
-  // Immediate apply for class/section/includeToday changes
-  const applyFilterImmediate = useCallback(
-    (overrides = {}) => {
-      if (dateRangeError) return;
-      navigateToFilters(overrides);
-    },
-    [dateRangeError, navigateToFilters]
-  );
-
-  // Date change handlers — update local state immediately for visual feedback,
-  // then debounce the server round-trip.
-  const handleStartDateChange = useCallback(
-    (value) => {
-      setField("start_date", value);
-      const newDays = getDaysCount(value, endDate);
-      if (value && endDate && newDays > 0) {
-        debouncedNavigate({ start_date: value });
-      }
-    },
-    [endDate, debouncedNavigate]
-  );
-
-  const handleEndDateChange = useCallback(
-    (value) => {
-      setField("end_date", value);
-      const newDays = getDaysCount(startDate, value);
-      if (startDate && value && newDays > 0) {
-        debouncedNavigate({ end_date: value });
-      }
-    },
-    [startDate, debouncedNavigate]
-  );
-
-  const handleClassChange = useCallback(
-    (value) => {
-      setField("class_id", value);
-      setField("section_id", "");
-      if (!dateRangeError) {
-        navigateToFilters({ class_id: value, section_id: "" });
-      }
-    },
-    [dateRangeError, navigateToFilters]
-  );
-
-  const handleSectionChange = useCallback(
-    (value) => {
-      setField("section_id", value);
-      if (!dateRangeError) {
-        navigateToFilters({ section_id: value });
-      }
-    },
-    [dateRangeError, navigateToFilters]
-  );
-
-  const handleIncludeTodayChange = useCallback(
-    (value) => {
-      setField("include_today", value);
-      if (!dateRangeError) {
-        navigateToFilters({ include_today: value ? "1" : "0" });
-      }
-    },
-    [dateRangeError, navigateToFilters]
-  );
-
-  const handleDatePreset = useCallback(
-    (start, end) => {
-      setField("start_date", start);
-      setField("end_date", end);
-      if (!dateRangeError) {
-        navigateToFilters({ start_date: start, end_date: end });
-      }
-    },
-    [dateRangeError, navigateToFilters]
-  );
-
-  const resetFilter = useCallback(() => {
-    const { startDate: nextStartDate, endDate: nextEndDate } = getDefaultDateRange();
-    setServerFilters(blankServerFilters(nextStartDate, nextEndDate));
-    setUi((current) => ({
+  const handleClassChange = (value) =>
+    setDraftFilters((current) => ({
       ...current,
-      expandedStudents: {},
-      searchTerm: "",
-      sortBy: "days_desc",
-      hideZeroAbsentees: false,
-      hideZeroLeaves: false,
+      class_id: value,
+      section_id: "",
     }));
+
+  const navigate = useCallback((next) => {
+    router.get(
+      "/attendance/absentees",
+      {
+        start_date: next.start_date,
+        end_date: next.end_date,
+        class_id: next.class_id || undefined,
+        section_id: next.section_id || undefined,
+      },
+      { preserveState: true, preserveScroll: true, replace: true }
+    );
+  }, []);
+
+  const handleApply = () => {
+    if (dateRangeError) return;
+    setFilterOpen(false);
+    navigate(draftFilters);
+  };
+
+  // Closing without Apply discards unapplied edits, so the collapsed header
+  // never shows a range that is not actually active.
+  const handleToggleFilters = useCallback(() => {
+    if (filterOpen) setDraftFilters(appliedFilters);
+    setFilterOpen((open) => !open);
+  }, [filterOpen, appliedFilters]);
+
+  const handleReset = () => {
+    const { startDate, endDate } = getDefaultDateRange();
+    setDraftFilters(blankFilters(startDate, endDate));
+    setSearchTerm("");
+    setSortBy("severity");
+    setFilterOpen(false);
 
     router.get("/attendance/absentees", {}, {
       preserveState: false,
       preserveScroll: true,
       replace: true,
     });
-  }, []);
+  };
 
-  // Active filter summary for chips display
   const activeFilterChips = useMemo(() => {
     const chips = [];
+
     if (classId) {
       const cls = classes.find((c) => String(c.id) === String(classId));
-      chips.push({ label: `Class: ${cls?.name || classId}`, onClear: () => handleClassChange("") });
+      chips.push({
+        label: `Class: ${cls?.name || classId}`,
+        onClear: () =>
+          navigate({ ...appliedFilters, class_id: "", section_id: "" }),
+      });
     }
+
     if (sectionId) {
-      const sec = filteredSections.find((s) => String(s.id) === String(sectionId));
-      chips.push({ label: `Section: ${sec?.name || sectionId}`, onClear: () => handleSectionChange("") });
+      const sec = sections.find((s) => String(s.id) === String(sectionId));
+      chips.push({
+        label: `Section: ${sec?.name || sectionId}`,
+        onClear: () => navigate({ ...appliedFilters, section_id: "" }),
+      });
     }
-    if (includeToday) {
-      chips.push({ label: "Including Today", onClear: () => handleIncludeTodayChange(false) });
-    }
+
     return chips;
-  }, [classId, sectionId, includeToday, classes, filteredSections, handleClassChange, handleSectionChange, handleIncludeTodayChange]);
+  }, [classId, sectionId, classes, sections, navigate, appliedFilters]);
 
   return (
-    <SimpleLayout title="Attendance - Absent & Leave Register">
-      <div className="space-y-4">
-        {/* Filter Panel */}
+    <SimpleLayout title="Absent & Leave">
+      <div className="space-y-3">
         <AbsenteesFiltersPanel
           filterOpen={filterOpen}
-          onToggleOpen={() => setUiField("filterOpen", !filterOpen)}
+          onToggleOpen={handleToggleFilters}
           hasActiveFilters={hasActiveFilters}
-          startDate={startDate}
-          endDate={endDate}
-          classId={classId}
-          sectionId={sectionId}
-          includeToday={includeToday}
+          startDate={draftStartDate}
+          endDate={draftEndDate}
+          classId={draftClassId}
+          sectionId={draftSectionId}
           classes={classes}
           filteredSections={filteredSections}
-          daysCount={daysCount}
+          daysCount={draftDaysCount}
           dateRangeError={dateRangeError}
           activeFilterChips={activeFilterChips}
-          onStartDateChange={handleStartDateChange}
-          onEndDateChange={handleEndDateChange}
+          onStartDateChange={(value) => setDraftField("start_date", value)}
+          onEndDateChange={(value) => setDraftField("end_date", value)}
           onClassChange={handleClassChange}
-          onSectionChange={handleSectionChange}
-          onIncludeTodayChange={handleIncludeTodayChange}
-          onDatePreset={handleDatePreset}
-          onReset={resetFilter}
+          onSectionChange={(value) => setDraftField("section_id", value)}
+          onDatePreset={(start, end) =>
+            setDraftFilters((current) => ({
+              ...current,
+              start_date: start,
+              end_date: end,
+            }))
+          }
+          onReset={handleReset}
+          onApply={handleApply}
         />
 
-        {/* Today's Absentees — Promoted to top for visibility */}
-        <TodayAbsenteesPanel
-          students={today_absentees}
-          isOpen={todayOpen}
-          onToggle={() => setUiField("todayOpen", !todayOpen)}
-        />
-
-        {/* Summary Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-          <p className="text-sm text-gray-600">
-            {daysCount > 0 && (
-              <span>
-                {daysCount} day{daysCount !== 1 ? "s" : ""} ({startDate} to {endDate})
-              </span>
-            )}
-            {dateRangeError && (
-              <span className="text-red-600">{dateRangeError}</span>
-            )}
-          </p>
-          <p className="text-sm font-medium text-gray-700">
-            {visibleStudentRecords.length} student{visibleStudentRecords.length !== 1 ? "s" : ""}
-          </p>
+        <div
+          role="tablist"
+          aria-label="Absentee views"
+          className="grid grid-cols-2 gap-1 bg-gray-200 p-1 rounded-xl"
+        >
+          <TabButton
+            active={tab === "today"}
+            onClick={() => setTab("today")}
+            count={today_absentees.length}
+          >
+            Today
+          </TabButton>
+          <TabButton
+            active={tab === "watchlist"}
+            onClick={() => setTab("watchlist")}
+            count={summary.needsAttention}
+          >
+            Watchlist
+          </TabButton>
         </div>
 
-        {/* Student List */}
-        <AbsenteesStudentList
-          records={visibleStudentRecords}
-          searchTerm={searchTerm}
-          sortBy={sortBy}
-          hideZeroAbsentees={hideZeroAbsentees}
-          hideZeroLeaves={hideZeroLeaves}
-          expandedStudents={expandedStudents}
-          onSearchChange={(value) => setUiField("searchTerm", value)}
-          onSortChange={(value) => setUiField("sortBy", value)}
-          onHideZeroAbsenteesChange={(value) => setUiField("hideZeroAbsentees", value)}
-          onHideZeroLeavesChange={(value) => setUiField("hideZeroLeaves", value)}
-          onToggleStudent={(studentKey) =>
-            setUiField("expandedStudents", {
-              ...expandedStudents,
-              [studentKey]: !expandedStudents[studentKey],
-            })
-          }
-          getDayName={getDayName}
-        />
+        <div role="tabpanel">
+          {tab === "today" ? (
+            <TodayAbsenteesPanel students={today_absentees} />
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-sm">
+                <p className="text-gray-600">
+                  {summary.needsAttention} need attention
+                  {summary.critical > 0
+                    ? ` · ${summary.critical} critical`
+                    : ""}
+                </p>
+                <p className="font-medium text-gray-700">
+                  {formatRangeLabel(startDate, endDate)}
+                </p>
+              </div>
 
-        {visibleStudentRecords.length === 0 && (!today_absentees || today_absentees.length === 0) && (
-          <p className="text-center text-sm text-gray-500 py-8">No absent or leave records found</p>
-        )}
+              <AbsenteesStudentList
+                records={visibleStudentRecords}
+                searchTerm={searchTerm}
+                sortBy={sortBy}
+                onSearchChange={setSearchTerm}
+                onSortChange={setSortBy}
+              />
+            </>
+          )}
+        </div>
       </div>
     </SimpleLayout>
   );
