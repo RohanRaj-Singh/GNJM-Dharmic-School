@@ -359,15 +359,6 @@ class ReportController extends Controller
         ]);
     }
 
-    /**
-     * Detailed rows rendered into the PDF. DomPDF keeps the whole document
-     * in memory, and whole-school fee reports have repeatedly exhausted the
-     * 128 MB PHP limit (see storage/logs/laravel.log). The summary and
-     * class breakdown stay complete; the detailed table is capped and the
-     * template tells the user to use CSV for the full list.
-     */
-    private const PDF_DETAIL_ROW_LIMIT = 1500;
-
     public function exportPdf(Request $request)
     {
         $request->validate([
@@ -415,29 +406,101 @@ class ReportController extends Controller
             'attendance' => 'reports.attendance',
         };
 
-        $rows = $report['tables']['rows'] ?? collect();
-        $rowsTotal = $rows->count();
-        $rowsTruncated = $rowsTotal > self::PDF_DETAIL_ROW_LIMIT;
-        $rowsForPdf = $rowsTruncated
-            ? $rows->take(self::PDF_DETAIL_ROW_LIMIT)
-            : $rows;
-
         $pdfData = $report;
-        $pdfData['rows'] = $rowsForPdf;
-        $pdfData['rows_total'] = $rowsTotal;
-        $pdfData['rows_shown'] = $rowsForPdf->count();
-        $pdfData['rows_truncated'] = $rowsTruncated;
+        $rows = $report['tables']['rows'] ?? collect();
 
-        if (isset($pdfData['tables'])) {
-            $pdfData['tables']['rows'] = $rowsForPdf;
-            // Derived duplicates of the rows; neither PDF view reads them.
-            unset($pdfData['tables']['paid_students'], $pdfData['tables']['unpaid_students']);
+        if ($request->report === 'fees') {
+            $pendingByStudent = $this->aggregatePendingFees($rows);
+
+            $pdfData['pending_by_student'] = $pendingByStudent;
+            $pdfData['pending_total'] = collect($pendingByStudent)->sum('amount');
+
+            // The PDF renders the per-student aggregate, so the raw rows are
+            // not needed and only cost memory.
+            $pdfData['rows'] = collect();
+            if (isset($pdfData['tables'])) {
+                $pdfData['tables']['rows'] = collect();
+                unset($pdfData['tables']['paid_students'], $pdfData['tables']['unpaid_students']);
+            }
+        } else {
+            $pdfData['rows'] = $rows;
         }
 
         $pdf = Pdf::loadView($view, $pdfData)
             ->setPaper('a4', 'portrait');
 
         return $pdf->download("{$request->report}-report.pdf");
+    }
+
+    /**
+     * One row per student with pending fees: count, month range and amount.
+     * The raw fee rows repeat a student once per unpaid month, which is both
+     * noisy in the PDF and expensive for DomPDF to render.
+     */
+    private function aggregatePendingFees($rows): array
+    {
+        return $rows
+            ->filter(fn ($row) => !$row->is_paid)
+            ->groupBy(fn ($row) => $row->student_id ?? $row->student_name)
+            ->map(function ($items) {
+                $first = $items->first();
+                $months = $items->pluck('month')->filter()->unique()->sort()->values();
+
+                return [
+                    'student_name'  => $first->student_name,
+                    'father_name'   => $first->father_name,
+                    'class_name'    => $items->pluck('class_name')->filter()->unique()->sort()->values()->implode(', '),
+                    'section_name'  => $items->pluck('section_name')->filter()->unique()->sort()->values()->implode(', '),
+                    'pending_count' => $items->count(),
+                    'month_range'   => $this->monthRangeLabel($months->all()),
+                    'amount'        => (int) $items->sum('amount'),
+                ];
+            })
+            ->sortBy('student_name', SORT_NATURAL | SORT_FLAG_CASE)
+            ->values()
+            ->all();
+    }
+
+    private function monthRangeLabel(array $months): string
+    {
+        $months = collect($months)->filter()->unique()->sort()->values();
+
+        if ($months->isEmpty()) {
+            return 'Custom fees';
+        }
+
+        $label = function (string $month): string {
+            try {
+                return \Carbon\Carbon::createFromFormat('Y-m', $month)->format('M');
+            } catch (\Throwable $e) {
+                return $month;
+            }
+        };
+
+        $first = $months->first();
+        $last = $months->last();
+
+        if ($first === $last) {
+            return $label($first);
+        }
+
+        if (substr($first, 0, 4) === substr($last, 0, 4)) {
+            return $label($first) . ' – ' . $label($last);
+        }
+
+        try {
+            $first = \Carbon\Carbon::createFromFormat('Y-m', $first)->format('M Y');
+        } catch (\Throwable $e) {
+            // keep raw value
+        }
+
+        try {
+            $last = \Carbon\Carbon::createFromFormat('Y-m', $last)->format('M Y');
+        } catch (\Throwable $e) {
+            // keep raw value
+        }
+
+        return $first . ' – ' . $last;
     }
 
 

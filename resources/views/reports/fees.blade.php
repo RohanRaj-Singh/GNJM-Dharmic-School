@@ -216,70 +216,63 @@
 </table>
 @endif
 
-{{-- ================= DETAILED TABLE ================= --}}
-<h4>Detailed Fee Records</h4>
+{{-- ================= PENDING FEES BY STUDENT ================= --}}
+<h4>Pending Fees by Student</h4>
 
-@if(!empty($rows_truncated))
-    <p class="note">
-        Showing {{ number_format($rows_shown) }} of {{ number_format($rows_total) }} fee records.
-        Use the CSV export for the complete list.
-    </p>
-@endif
-
-<table class="data-table">
-    <thead>
-        <tr>
-            <th>Student</th>
-            <th>Class</th>
-            <th>Section</th>
-            <th>Fee</th>
-            <th>Month</th>
-            <th>Amount</th>
-            <th>Status</th>
-        </tr>
-    </thead>
-
-    <tbody>
-        @foreach($rows as $row)
+@if(empty($pending_by_student))
+    <p class="note">No pending fees for the selected filters.</p>
+@else
+    <table class="data-table">
+        <thead>
             <tr>
-                <td>
-                    <div class="student-name">{{ $row->student_name }}</div>
-                    @if($row->father_name)
-                        <div class="father-name">
-                            Father: {{ $row->father_name }}
-                        </div>
-                    @endif
-                </td>
-
-                <td>{{ $row->class_name }}</td>
-                <td>{{ $row->section_name }}</td>
-                <td>{{ $row->fee_title }}</td>
-
-                <td>
-                    @php
-                        $monthLabel = '—';
-                        if ($row->fee_type === 'monthly' && $row->month) {
-                            try {
-                                $monthLabel = \Carbon\Carbon::parse($row->month . '-01')->format('F Y');
-                            } catch (\Throwable $e) {
-                                $monthLabel = $row->month;
-                            }
-                        }
-                    @endphp
-                    {{ $monthLabel }}
-                </td>
-
-                <td class="amount">
-                    Rs. {{ number_format($row->amount) }}
-                </td>
-
-                <td class="{{ $row->is_paid ? 'paid' : 'unpaid' }}">
-                    {{ $row->is_paid ? 'Paid' : 'Unpaid' }}
-                </td>
+                <th>Student</th>
+                <th>Class / Section</th>
+                <th>Pending Fees</th>
+                <th>Months</th>
+                <th>Amount</th>
             </tr>
-        @endforeach
-    </tbody>
-</table>
+        </thead>
+
+        <tbody>
+            @foreach($pending_by_student as $pending)
+                <tr>
+                    <td>
+                        <div class="student-name">{{ $pending['student_name'] }}</div>
+                        @if($pending['father_name'])
+                            <div class="father-name">
+                                Father: {{ $pending['father_name'] }}
+                            </div>
+                        @endif
+                    </td>
+
+                    <td>
+                        {{ $pending['class_name'] }}
+                        @if($pending['section_name'])
+                            <div class="father-name">{{ $pending['section_name'] }}</div>
+                        @endif
+                    </td>
+
+                    <td class="amount">
+                        {{ $pending['pending_count'] }} fee{{ $pending['pending_count'] === 1 ? '' : 's' }} pending
+                    </td>
+
+                    <td>{{ $pending['month_range'] }}</td>
+
+                    <td class="amount unpaid">
+                        Rs. {{ number_format($pending['amount']) }}
+                    </td>
+                </tr>
+            @endforeach
+        </tbody>
+
+        <tfoot>
+            <tr>
+                <td colspan="4"><strong>Total Pending</strong></td>
+                <td class="amount"><strong>Rs. {{ number_format($pending_total) }}</strong></td>
+            </tr>
+        </tfoot>
+    </table>
+@endif
 
 <div class="footer">
     Generated on {{ now()->format('d M Y, h:i A') }}
